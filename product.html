@@ -127,8 +127,8 @@
       <h2>ARで「持ったサイズ感」を確かめる</h2>
       <ol>
         <li>スマホで「ARで実物大を見る」をタップ</li>
-        <li>床やテーブルにバッグを置く（実物と同じ大きさで表示）</li>
-        <li>鏡の前で、自分の隣に置いて大きさを比べる</li>
+        <li>床やテーブルに置く（実物と同じ大きさで表示）</li>
+        <li id="arHint"></li>
       </ol>
       <div class="qr-box" id="qrBox">
         <div id="qr"></div>
@@ -185,12 +185,16 @@ function render(p) {
     mv.appendChild(el);
   });
 
+  $("arHint").textContent = AR_HINTS[p.category] || AR_HINTS.bag;
+  if (p.camera) mv.cameraOrbit = p.camera;
   setDimensionAnchors(p.size);
   mv.poster = `thumbs/${p.id}.png`;
   mv.src = `models/${p.id}.glb`;
 
-  // ほかの商品（同じ型を除いて最大4件）
-  $("related").innerHTML = PRODUCTS.filter((r) => r.group !== p.group).slice(0, 4).map((r) =>
+  // ほかの商品（同じカテゴリを優先して、同じ型を除き最大4件）
+  const others = PRODUCTS.filter((r) => r.group !== p.group);
+  const related = [...others.filter((r) => r.category === p.category), ...others.filter((r) => r.category !== p.category)];
+  $("related").innerHTML = related.slice(0, 4).map((r) =>
     `<a href="product.html?id=${r.id}"><img src="thumbs/${r.id}.png" alt="" loading="lazy">
       <span>${esc(r.name)}<br><b>${yen(r.price)}</b></span></a>`
   ).join("");
@@ -200,14 +204,15 @@ function render(p) {
 function setDimensionAnchors(s) {
   const w = s.w / 200, h = s.h / 100, d = s.d / 200; // 半幅・高さ・半奥行(m)
   const set = (name, pos) => mv.updateHotspot({ name: `hotspot-${name}`, position: pos });
-  const pad = 0.02;
-  set("a0", `${-w} ${-pad} ${d + pad}`);      // 幅線 左
-  set("a1", `${w} ${-pad} ${d + pad}`);       // 幅線 右 / 奥行線 手前
+  const pad = Math.min(0.02, Math.max(s.w, s.h, s.d) / 100 * 0.06); // 枠の余白（小物ほど小さく）
+  const y0 = 0;                                                      // 線は床の高さに引く
+  set("a0", `${-w} ${y0} ${d + pad}`);        // 幅線 左
+  set("a1", `${w} ${y0} ${d + pad}`);         // 幅線 右 / 奥行線 手前
   set("a2", `${w + pad} ${h} ${d + pad}`);    // 高さ線 上
-  set("a3", `${w + pad} ${-pad} ${-d}`);      // 奥行線 奥
-  set("w", `0 ${-pad} ${d + pad}`);
+  set("a3", `${w + pad} ${y0} ${-d}`);        // 奥行線 奥
+  set("w", `0 ${y0} ${d + pad}`);
   set("h", `${w + pad} ${h / 2} ${d + pad}`);
-  set("d", `${w + pad} ${-pad} 0`);
+  set("d", `${w + pad} ${y0} 0`);
   mv.querySelector('[slot="hotspot-w"]').textContent = `幅 ${s.w}cm`;
   mv.querySelector('[slot="hotspot-h"]').textContent = `高さ ${s.h}cm`;
   mv.querySelector('[slot="hotspot-d"]').textContent = `奥行 ${s.d}cm`;

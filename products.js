@@ -5,6 +5,7 @@
    group    : 同じ型の色違いは同じ group にすると、商品ページで色を切り替えられる
    category : 一覧の絞り込みに使う（CATEGORIES のキー）
    size     : 本体の cm。extra は持ち手やストラップなどの補足
+   camera   : （任意）3D表示の初期アングル。寝かせて置く小物は上から見下ろす角度にする
    notes    : 傷・スレの位置。position / normal はモデル上の座標（m）
               （商品ページを ?pick 付きで開き、モデルをクリックするとコンソールに出る）
    ※ブランド名・商品・価格はすべて架空のサンプルです。 */
@@ -15,6 +16,15 @@ const CATEGORIES = {
   shoulder: "ショルダーバッグ",
   mini: "ミニバッグ",
   boston: "ボストンバッグ",
+  wallet: "財布・小物",
+  accessory: "アクセサリー",
+};
+
+/* 商品ページの「ARで確かめる」手順の3番目（カテゴリで変える。無ければ bag を使う） */
+const AR_HINTS = {
+  bag: "鏡の前で、自分の隣に置いて大きさを比べる",
+  wallet: "手持ちの財布やバッグの横に置いて、入るかどうかを比べる",
+  accessory: "手首や手のひらの近くに置いて、大きさを比べる",
 };
 
 const RANKS = {
@@ -95,6 +105,58 @@ const PRODUCTS = [
     notes: [
       { position: "-0.18 0.03 0.08", normal: "-0.6 -0.2 0.7", text: "底角にスレ" },
       { position: "0.1 0.16 0.095", normal: "0 0.3 1", text: "前面に小さな擦り傷" },
+    ],
+  },
+  {
+    id: "walletlong-black", group: "walletlong", category: "wallet",
+    brand: "SAMPLE BRAND", name: "ラウンドファスナー 長財布",
+    price: 52000, rank: "AB", color: "ブラック", swatch: "#1f1f21", arrived: "2026-12-06",
+    size: { w: 19, h: 10, d: 2.5, extra: "カード12枚・小銭入れ付き" },
+    notes: [
+      { position: "0.09 0.005 0.012", normal: "0.6 -0.5 0.6", text: "角に小さなスレ" },
+    ],
+  },
+  {
+    id: "walletcompact-pink", group: "walletcompact", category: "wallet",
+    brand: "SAMPLE ATELIER", name: "二つ折り コンパクト財布",
+    price: 38000, rank: "A", color: "ピンク", swatch: "#db8f9e", arrived: "2026-12-02",
+    size: { w: 11, h: 9, d: 3, extra: "ミニバッグにも入るサイズ" },
+    notes: [
+      { position: "-0.04 0.06 0.021", normal: "0 0 1", text: "フラップの縁にわずかな色あせ" },
+    ],
+  },
+  {
+    id: "cardcase-navy", group: "cardcase", category: "wallet",
+    brand: "SAMPLE MAISON", name: "レザー カードケース",
+    price: 21000, rank: "S", color: "ネイビー", swatch: "#212b52", arrived: "2026-11-30",
+    size: { w: 11, h: 7.5, d: 1, extra: "名刺・カード 約15枚" },
+    notes: [],
+  },
+  {
+    id: "bangle-gold", group: "bangle", category: "accessory",
+    brand: "SAMPLE ATELIER", name: "オーバル バングル",
+    price: 64000, rank: "A", color: "ゴールド", swatch: "#d9bb7a", arrived: "2026-12-04",
+    size: { w: 7, h: 0.8, d: 6, extra: "内周 約17cm" },
+    camera: "25deg 50deg 125%",
+    notes: [
+      { position: "0.031 0.008 0", normal: "0 1 0", text: "表面に微細な小傷" },
+    ],
+  },
+  {
+    id: "necklace-silver", group: "necklace", category: "accessory",
+    brand: "SAMPLE BRAND", name: "ストーン ペンダントネックレス",
+    price: 46000, rank: "AB", color: "シルバー", swatch: "#c9c9cc", arrived: "2026-11-27",
+    size: { w: 14, h: 1.6, d: 13, extra: "チェーン長さ 約40cm／トップ 約1.6cm" },
+    camera: "15deg 30deg 140%",
+    notes: [],
+  },
+  {
+    id: "ring-gold", group: "ring", category: "accessory",
+    brand: "SAMPLE MAISON", name: "ストーン リング",
+    price: 33000, rank: "A", color: "ゴールド", swatch: "#d9bb7a", arrived: "2026-11-22",
+    size: { w: 2.2, h: 2.8, d: 0.7, extra: "13号（内径 約17mm）" },
+    notes: [
+      { position: "-0.011 0.011 0", normal: "-1 0 0", text: "側面に微細な小傷" },
     ],
   },
 ];
