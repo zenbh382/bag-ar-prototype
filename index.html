@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AR試着 プロトタイプ</title>
+<script type="module" src="vendor/model-viewer.min.js"></script>
+<script src="vendor/qrcode.min.js"></script>
+<style>
+  :root {
+    --bg: #f7f5f2; --card: #ffffff; --text: #1f1d1a; --muted: #6f6a63;
+    --line: #e4dfd8; --accent: #7a4b2a; --accent-text: #fff; --note: #c2410c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #151413; --card: #1e1c1a; --text: #f1ede8; --muted: #a39d95;
+      --line: #34302c; --accent: #d39a6a; --accent-text: #1a120c; --note: #fb923c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font-family: "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif; line-height: 1.6; }
+  header { padding: 14px 16px; border-bottom: 1px solid var(--line); font-weight: 700; letter-spacing: .05em; }
+  main { max-width: 1040px; margin: 0 auto; padding: 16px; display: grid; gap: 24px; }
+  @media (min-width: 820px) { main { grid-template-columns: 1.2fr 1fr; align-items: start; } }
+
+  .viewer-wrap { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+  model-viewer { width: 100%; height: min(70vh, 520px); background: transparent; --poster-color: transparent; }
+
+  /* AR ボタン（AR 対応端末でのみ表示される） */
+  .ar-btn { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%);
+            border: 0; border-radius: 999px; padding: 12px 22px; font-size: 15px; font-weight: 700;
+            background: var(--accent); color: var(--accent-text); box-shadow: 0 4px 14px rgba(0,0,0,.2); cursor: pointer; }
+
+  .toggles { position: absolute; top: 12px; left: 12px; display: flex; gap: 8px; flex-wrap: wrap; z-index: 2; }
+  .toggles button { border: 1px solid var(--line); background: var(--card); color: var(--text);
+                    border-radius: 999px; padding: 6px 12px; font-size: 13px; cursor: pointer; }
+  .toggles button[aria-pressed="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
+
+  /* 状態（傷）ホットスポット */
+  .note { display: block; width: 22px; height: 22px; border-radius: 50%; border: 2px solid #fff;
+          background: var(--note); color: #fff; font-size: 12px; font-weight: 700; padding: 0; cursor: pointer;
+          box-shadow: 0 1px 4px rgba(0,0,0,.4); }
+  .note .label { position: absolute; left: 28px; top: 50%; transform: translateY(-50%); white-space: nowrap;
+                 background: rgba(0,0,0,.78); color: #fff; font-size: 12px; font-weight: 400; padding: 4px 8px; border-radius: 6px; }
+  .note[data-visible="false"], .dim[data-visible="false"] { opacity: .25; }
+  model-viewer:not(.show-notes) .note, model-viewer:not(.show-dims) .dim, model-viewer:not(.show-dims) #dimLines { display: none; }
+
+  /* サイズ表示 */
+  .dim { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 6px;
+         padding: 2px 6px; font-size: 12px; font-weight: 700; pointer-events: none; }
+  .anchor { display: none; }
+  #dimLines { position: absolute; inset: 0; pointer-events: none; display: block; }
+  #dimLines line { stroke: var(--text); stroke-width: 1.5; stroke-dasharray: 4 3; }
+
+  .thumbs { display: flex; gap: 10px; margin-top: 12px; }
+  .thumbs button { flex: 1; border: 2px solid var(--line); background: var(--card); color: var(--text);
+                   border-radius: 10px; padding: 8px; font-size: 13px; cursor: pointer; }
+  .thumbs button[aria-current="true"] { border-color: var(--accent); }
+  .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 50%; vertical-align: -1px; margin-right: 6px; }
+
+  .brand { color: var(--muted); font-size: 13px; letter-spacing: .1em; }
+  h1 { font-size: 22px; margin: 4px 0 8px; }
+  .price { font-size: 26px; font-weight: 700; }
+  .price small { font-size: 13px; color: var(--muted); font-weight: 400; }
+  table { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { width: 7em; color: var(--muted); font-weight: 400; }
+  .rank { display: inline-block; background: var(--text); color: var(--bg); border-radius: 4px; padding: 0 8px; font-weight: 700; }
+  ul.notes { margin: 0; padding-left: 1.2em; }
+
+  .howto { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; font-size: 14px; }
+  .howto h2 { font-size: 15px; margin: 0 0 6px; }
+  .howto ol { margin: 0; padding-left: 1.2em; }
+  .qr-box { display: none; gap: 14px; align-items: center; margin-top: 12px; }
+  .qr-box.show { display: flex; }
+  #qr { background: #fff; padding: 6px; border-radius: 8px; }
+  .muted { color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<header>SAMPLE BRAND SHOP</header>
+
+<main>
+  <section>
+    <div class="viewer-wrap">
+      <div class="toggles">
+        <button id="toggleDims" aria-pressed="true">サイズ表示</button>
+        <button id="toggleNotes" aria-pressed="true">状態（傷）を表示</button>
+      </div>
+
+      <model-viewer id="mv" class="show-dims show-notes"
+        alt="バッグの3Dモデル"
+        camera-controls touch-action="pan-y"
+        shadow-intensity="1" exposure="1.05" environment-image="neutral"
+        camera-orbit="25deg 75deg 125%" max-camera-orbit="auto auto 250%"
+        ar ar-modes="webxr scene-viewer quick-look" ar-scale="fixed" ar-placement="floor">
+
+        <button slot="ar-button" class="ar-btn">📱 ARで実物大を見る</button>
+
+        <!-- サイズ線用のアンカー（位置は JS で設定） -->
+        <div class="anchor" slot="hotspot-a0"></div>
+        <div class="anchor" slot="hotspot-a1"></div>
+        <div class="anchor" slot="hotspot-a2"></div>
+        <div class="anchor" slot="hotspot-a3"></div>
+        <div class="dim" slot="hotspot-w"></div>
+        <div class="dim" slot="hotspot-h"></div>
+        <div class="dim" slot="hotspot-d"></div>
+        <svg id="dimLines" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg"><line id="lw"/><line id="lh"/><line id="ld"/></svg>
+      </model-viewer>
+    </div>
+
+    <div class="thumbs" id="thumbs"></div>
+  </section>
+
+  <section>
+    <div class="brand" id="brand"></div>
+    <h1 id="name"></h1>
+    <div class="price" id="price"></div>
+
+    <table>
+      <tr><th>状態ランク</th><td id="rank"></td></tr>
+      <tr><th>サイズ</th><td id="size"></td></tr>
+      <tr><th>カラー</th><td id="color"></td></tr>
+      <tr><th>状態の詳細</th><td><ul class="notes" id="noteList"></ul></td></tr>
+    </table>
+
+    <div class="howto">
+      <h2>ARで「持ったサイズ感」を確かめる</h2>
+      <ol>
+        <li>スマホで「ARで実物大を見る」をタップ</li>
+        <li>床やテーブルにバッグを置く（実物と同じ大きさで表示）</li>
+        <li>鏡の前で、自分の隣に置いて大きさを比べる</li>
+      </ol>
+      <div class="qr-box" id="qrBox">
+        <div id="qr"></div>
+        <div class="muted">この端末はARに対応していません。<br>スマホで読み取ると、このページがARで開けます。</div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+/* ===== 商品データ：ここを書き換えれば商品を追加・変更できます =====
+   size は cm。3Dモデルはメートル単位・原点が底面中央の GLB を想定。
+   notes の position / normal はモデル上の座標（m）。position は
+   model-viewer の positionAndNormalFromPoint で、クリック位置から取れます
+   （URL に ?pick を付けて開き、モデルをクリックするとコンソールに出ます）。 */
+const PRODUCTS = [
+  {
+    id: "brown",
+    brand: "SAMPLE BRAND",
+    name: "レザー ハンドバッグ（サンプル）",
+    price: 128000,
+    rank: "AB",
+    rankNote: "使用感少なめ。目立つダメージなし",
+    color: "ブラウン", swatch: "#5c3320",
+    model: "models/sample-bag-brown.glb",
+    size: { w: 30, h: 22, d: 12, handle: 10 },
+    notes: [
+      { position: "-0.14 0.012 0.05", normal: "-0.7 -0.3 0.6", text: "底角に小さなスレ" },
+      { position: "-0.07 0.15 0.067", normal: "0 0 1",        text: "フラップに薄い擦れ" },
+      { position: "0 0.317 0",        normal: "0 1 0",        text: "持ち手にわずかな黒ずみ" },
+    ],
+  },
+  {
+    id: "black",
+    brand: "SAMPLE BRAND",
+    name: "レザー ハンドバッグ（サンプル）",
+    price: 142000,
+    rank: "A",
+    rankNote: "目立った傷や汚れなし",
+    color: "ブラック", swatch: "#111",
+    model: "models/sample-bag-black.glb",
+    size: { w: 30, h: 22, d: 12, handle: 10 },
+    notes: [
+      { position: "0 0.135 0.07", normal: "0 0 1", text: "金具に微細な小傷" },
+    ],
+  },
+];
+
+const mv = document.getElementById("mv");
+const $ = (id) => document.getElementById(id);
+let current;
+
+function renderThumbs() {
+  $("thumbs").innerHTML = PRODUCTS.map((p) =>
+    `<button data-id="${p.id}"><span class="swatch" style="background:${p.swatch}"></span>${p.color}</button>`
+  ).join("");
+  $("thumbs").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (b) select(b.dataset.id);
+  });
+}
+
+function select(id) {
+  current = PRODUCTS.find((p) => p.id === id);
+  const p = current;
+  document.querySelectorAll("#thumbs button").forEach((b) =>
+    b.setAttribute("aria-current", String(b.dataset.id === id)));
+
+  $("brand").textContent = p.brand;
+  $("name").textContent = p.name;
+  $("price").innerHTML = `¥${p.price.toLocaleString()} <small>（税込）</small>`;
+  $("rank").innerHTML = `<span class="rank">${p.rank}</span> ${p.rankNote}`;
+  $("size").textContent = `W${p.size.w} × H${p.size.h} × D${p.size.d} cm（持ち手高さ ${p.size.handle} cm）`;
+  $("color").textContent = p.color;
+  $("noteList").innerHTML = p.notes.map((n, i) => `<li>${i + 1}. ${n.text}</li>`).join("");
+
+  // 古い傷ホットスポットを消して作り直す
+  mv.querySelectorAll(".note").forEach((n) => n.remove());
+  p.notes.forEach((n, i) => {
+    const el = document.createElement("button");
+    el.className = "note";
+    el.slot = `hotspot-note${i}`;
+    el.dataset.position = n.position;
+    el.dataset.normal = n.normal;
+    el.innerHTML = `${i + 1}<span class="label">${n.text}</span>`;
+    mv.appendChild(el);
+  });
+
+  setDimensionAnchors(p.size);
+  mv.src = p.model;
+}
+
+// 本体の箱（W×H×D）の角にアンカーを置き、寸法ラベルを各辺の中央へ
+function setDimensionAnchors(s) {
+  const w = s.w / 200, h = s.h / 100, d = s.d / 200; // 半幅・高さ・半奥行(m)
+  const set = (name, pos) => mv.updateHotspot({ name: `hotspot-${name}`, position: pos });
+  const pad = 0.02;
+  set("a0", `${-w} ${-pad} ${d + pad}`);      // 幅線 左
+  set("a1", `${w} ${-pad} ${d + pad}`);       // 幅線 右 / 奥行線 手前
+  set("a2", `${w + pad} ${h} ${d + pad}`);    // 高さ線 上
+  set("a3", `${w + pad} ${-pad} ${-d}`);      // 奥行線 奥
+  set("w", `0 ${-pad} ${d + pad}`);
+  set("h", `${w + pad} ${h / 2} ${d + pad}`);
+  set("d", `${w + pad} ${-pad} 0`);
+  mv.querySelector('[slot="hotspot-w"]').textContent = `幅 ${s.w}cm`;
+  mv.querySelector('[slot="hotspot-h"]').textContent = `高さ ${s.h}cm`;
+  mv.querySelector('[slot="hotspot-d"]').textContent = `奥行 ${s.d}cm`;
+}
+
+function drawLine(lineId, a, b) {
+  const pa = mv.queryHotspot(`hotspot-${a}`), pb = mv.queryHotspot(`hotspot-${b}`);
+  if (!pa || !pb) return;
+  const l = $(lineId);
+  l.setAttribute("x1", pa.canvasPosition.x); l.setAttribute("y1", pa.canvasPosition.y);
+  l.setAttribute("x2", pb.canvasPosition.x); l.setAttribute("y2", pb.canvasPosition.y);
+}
+// 高さ線は a1 の真上なので、a1 から少し外側にずらした点を使う
+function renderLines() {
+  drawLine("lw", "a0", "a1");
+  drawLine("ld", "a1", "a3");
+  const pa = mv.queryHotspot("hotspot-a2"), pb = mv.queryHotspot("hotspot-a1");
+  if (pa && pb) {
+    const l = $("lh");
+    l.setAttribute("x1", pa.canvasPosition.x); l.setAttribute("y1", pa.canvasPosition.y);
+    l.setAttribute("x2", pa.canvasPosition.x); l.setAttribute("y2", pb.canvasPosition.y);
+  }
+}
+mv.addEventListener("camera-change", renderLines);
+mv.addEventListener("load", renderLines);
+
+// 表示切り替え
+function bindToggle(btnId, cls) {
+  $(btnId).addEventListener("click", (e) => {
+    const on = mv.classList.toggle(cls);
+    e.currentTarget.setAttribute("aria-pressed", String(on));
+    if (on) renderLines();
+  });
+}
+bindToggle("toggleDims", "show-dims");
+bindToggle("toggleNotes", "show-notes");
+
+// AR 非対応（PC など）のときは QR コードを出す
+mv.addEventListener("load", () => {
+  if (!mv.canActivateAR && !$("qr").hasChildNodes() && window.QRCode) {
+    new QRCode($("qr"), { text: location.href, width: 96, height: 96 });
+    $("qrBox").classList.add("show");
+  }
+});
+
+// 開発用：?pick を付けて開くと、クリック位置の座標をコンソールに表示
+if (new URLSearchParams(location.search).has("pick")) {
+  mv.addEventListener("click", (e) => {
+    const hit = mv.positionAndNormalFromPoint(e.clientX, e.clientY);
+    if (hit) console.log(`position: "${hit.position.toString()}", normal: "${hit.normal.toString()}"`);
+  });
+}
+
+// model-viewer の読み込み完了を待ってから初期化
+customElements.whenDefined("model-viewer").then(() => {
+  renderThumbs();
+  select(PRODUCTS[0].id);
+});
+</script>
+</body>
+</html>
