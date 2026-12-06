@@ -147,6 +147,7 @@ const PRODUCTS = [
     brand: "SAMPLE BRAND", name: "ストーン ペンダントネックレス",
     price: 46000, rank: "AB", color: "シルバー", swatch: "#c9c9cc", arrived: "2026-11-27",
     size: { w: 14, h: 1.6, d: 13, extra: "チェーン長さ 約40cm／トップ 約1.6cm" },
+    chain: 40, // カメラ試着で首からの垂れ具合に使う（cm）
     camera: "15deg 30deg 140%",
     notes: [],
   },
@@ -162,16 +163,20 @@ const PRODUCTS = [
 ];
 
 /* カメラ試着（tryon.html）の対応。カテゴリ（または group）ごとに選べる持ち方。先頭が初期値。
-   shoulder: 肩にかける / arm: 腕にかける / hand: 手に持つ / wrist: 手首に着ける */
+   shoulder: 肩にかける / arm: 腕にかける / hand: 手に提げる / palm: 手に持つ（財布など）
+   wrist: 手首に着ける / neck: 首に着ける / finger: 指に着ける */
 const TRYON_MODES = {
   hand: ["arm", "hand"],
   mini: ["hand", "arm"],
   boston: ["hand"],
   tote: ["shoulder", "hand"],
   shoulder: ["shoulder"],
-  bangle: ["wrist"], // group 指定（アクセサリーはバングルのみ対応）
+  wallet: ["palm"],
+  bangle: ["wrist"],   // ここから下は group 指定
+  necklace: ["neck"],
+  ring: ["finger"],
 };
-const TRYON_LABELS = { shoulder: "肩にかける", arm: "腕にかける", hand: "手に持つ", wrist: "手首に着ける" };
+const TRYON_LABELS = { shoulder: "肩にかける", arm: "腕にかける", hand: "手に提げる", palm: "手に持つ", wrist: "手首に着ける", neck: "首に着ける", finger: "指に着ける" };
 const tryonModes = (p) => TRYON_MODES[p.group] || TRYON_MODES[p.category] || null;
 
 const yen = (n) => `¥${n.toLocaleString()}`;

@@ -64,7 +64,7 @@
 
 <main>
   <h1>カメラで試着 <span class="badge-ar">ベータ</span></h1>
-  <p class="lead">カメラの映像や写真に、バッグを実際の大きさで重ねて表示します。</p>
+  <p class="lead">カメラの映像や写真に、バッグ・財布・アクセサリーを実際の大きさで重ねて表示します。</p>
 
   <div class="stage" id="stage">
     <video id="video" playsinline muted></video>
@@ -72,7 +72,7 @@
     <canvas id="gl"></canvas>
 
     <div class="overlay" id="startOverlay">
-      <p>腰から上（できれば全身）が映るように、<br>カメラから1.5〜2mほど離れてください。</p>
+      <p id="startText">腰から上（できれば全身）が映るように、<br>カメラから1.5〜2mほど離れてください。</p>
       <div class="row">
         <button class="btn" id="startCam" disabled>📷 カメラを起動</button>
         <label class="btn sub" id="photoLabel">🖼 写真で試す<input type="file" id="photoInput" accept="image/*" hidden></label>
@@ -97,10 +97,18 @@
 
     <div class="field"><span>持ち方</span><div class="seg" id="modeSeg"></div></div>
 
-    <div class="field"><span>どちら側</span>
+    <div class="field" id="sideField"><span id="sideLabel">どちら側</span>
       <div class="seg" id="sideSeg">
         <button data-side="right" aria-pressed="true">右側</button>
         <button data-side="left" aria-pressed="false">左側</button>
+      </div>
+    </div>
+
+    <div class="field" id="fingerField" hidden><span>着ける指</span>
+      <div class="seg" id="fingerSeg">
+        <button data-finger="ring" aria-pressed="true">薬指</button>
+        <button data-finger="middle" aria-pressed="false">中指</button>
+        <button data-finger="index" aria-pressed="false">人差し指</button>
       </div>
     </div>
 
@@ -112,8 +120,9 @@
       <b>うまく表示されないとき</b>
       <ul>
         <li>肩・ひじ・手首がはっきり映るようにしてください（明るい場所だと安定します）</li>
+        <li>リングは手の甲をカメラに向け、手を30〜50cmまで近づけてください</li>
         <li>大きさは体の大きさから推定しています。ずれるときは「大きさの微調整」で合わせてください</li>
-        <li>体の後ろに回る部分は隠れません（バッグは常に体の手前に表示されます）</li>
+        <li>体の後ろに回る部分は隠れません（バッグは常に体の手前に表示されます。バングルとリングは腕・指の奥側を隠します）</li>
       </ul>
     </div>
   </div>
@@ -125,7 +134,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { FilesetResolver, PoseLandmarker } from "./vendor/mediapipe/vision_bundle.mjs";
+import { FilesetResolver, PoseLandmarker, HandLandmarker } from "./vendor/mediapipe/vision_bundle.mjs";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -136,13 +145,14 @@ const DEBUG = params.has("debug");
 const SUPPORTED = PRODUCTS.filter(tryonModes);
 const state = {
   product: SUPPORTED.find((p) => p.id === params.get("id")) || SUPPORTED[0],
-  mode: null, side: "right", size: 1,
+  mode: null, side: "right", finger: "ring", size: 1,
   source: null,           // "camera" | "photo"
   mirror: false, facing: "user", stream: null,
-  last: null,             // 最後の検出結果（設定変更時に再計算する）
+  last: {},               // 写真の検出結果（pose / hand ごと。設定変更時に再計算する）
   smooth: null,
 };
 state.mode = tryonModes(state.product)[0];
+const kindFor = (mode) => (mode === "finger" ? "hand" : "pose");   // 指だけ手の検出を使う
 
 /* ---------- 描画（Three.js） ---------- */
 const bg = $("bg"), bgCtx = bg.getContext("2d");
@@ -157,11 +167,11 @@ sun.position.set(0.5, 1, 1);
 scene.add(sun);
 const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -100000, 100000);
 
-const pivot = new THREE.Group();           // 商品の基準点（バッグ＝持ち手の頂点、バングル＝中心）
+const pivot = new THREE.Group();           // 商品の基準点（バッグ＝持ち手の頂点、小物・アクセサリー＝中心）
 scene.add(pivot);
 pivot.visible = false;
 
-// 手首の「隠し板」：バングルの奥側を腕で隠す（色は描かず奥行きだけ書く）
+// 「隠し円柱」：手首や指の奥側に回る部分を隠す（色は描かず奥行きだけ書く）
 const occluder = new THREE.Mesh(
   new THREE.CylinderGeometry(1, 1, 1, 32),
   new THREE.MeshBasicMaterial({ colorWrite: false })
@@ -180,53 +190,101 @@ function resize(w, h) {
   $("stage").style.aspectRatio = `${w} / ${h}`;
 }
 
+// ネックレスは首に沿う形をその場で作る（チェーンの長さで垂れ具合が変わる）
+function buildNecklace(p) {
+  const L = (p.chain || 40) / 100;
+  const drop = Math.max(0.03, (L - 0.36) / 2 * 0.8 + 0.03);   // 首の付け根からトップまで(m)
+  const hw = 0.055;                                            // 首の半分の幅(m)
+  const curve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-hw, 0.035, -0.01), new THREE.Vector3(-hw * 0.95, 0, 0.012),
+    new THREE.Vector3(-hw * 0.6, -drop * 0.7, 0.035), new THREE.Vector3(0, -drop, 0.045),
+    new THREE.Vector3(hw * 0.6, -drop * 0.7, 0.035), new THREE.Vector3(hw * 0.95, 0, 0.012),
+    new THREE.Vector3(hw, 0.035, -0.01),
+  ]);
+  const metal = new THREE.MeshStandardMaterial({ color: 0xebebee, metalness: 1, roughness: 0.22 });
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 120, 0.0012, 8), metal));
+  const bezel = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.003, 40), metal);
+  bezel.rotation.x = Math.PI / 2; bezel.position.set(0, -drop - 0.009, 0.046);
+  const gem = new THREE.Mesh(new THREE.IcosahedronGeometry(0.006, 1),
+    new THREE.MeshStandardMaterial({ color: 0xc0182c, metalness: 0, roughness: 0.08 }));
+  gem.scale.set(1, 1, 0.6); gem.position.set(0, -drop - 0.009, 0.049);
+  const loop = new THREE.Mesh(new THREE.TorusGeometry(0.002, 0.0006, 8, 24), metal);
+  loop.position.set(0, -drop - 0.0005, 0.046);
+  g.add(bezel, gem, loop);
+  return g;
+}
+
 const loader = new GLTFLoader();
 let loadToken = 0;
 async function loadProduct(p) {
   const token = ++loadToken;
+  if (state.mode === "neck") { pivot.clear(); pivot.add(buildNecklace(p)); refresh(); return; }
   const gltf = await loader.loadAsync(`models/${p.id}.glb`);
   if (token !== loadToken) return;
   pivot.clear();
   const m = gltf.scene;
   const box = new THREE.Box3().setFromObject(m), c = box.getCenter(new THREE.Vector3());
-  if (state.mode === "wrist") m.position.set(-c.x, -c.y, -c.z);
-  else m.position.set(-c.x, -box.max.y, -c.z); // 持ち手のいちばん上を基準点に
+  if (state.mode === "finger") {
+    const ringCenterY = box.min.y + (box.max.x - box.min.x) / 2;   // リングの輪の中心（石の分を除く）
+    m.position.set(-c.x, -ringCenterY, -c.z);
+  } else if (["wrist", "palm"].includes(state.mode)) m.position.set(-c.x, -c.y, -c.z);
+  else m.position.set(-c.x, -box.max.y, -c.z);                     // バッグは持ち手のいちばん上を基準点に
   pivot.add(m);
   refresh();
 }
 
-/* ---------- 姿勢推定（MediaPipe） ---------- */
-let landmarker = null, runningMode = "IMAGE";
-async function initLandmarker() {
-  const fileset = await FilesetResolver.forVisionTasks(new URL("vendor/mediapipe/wasm", location.href).href);
+/* ---------- 検出（MediaPipe：体＝pose、手＝hand） ---------- */
+let filesetPromise = null;
+const DET = { pose: { inst: null, mode: "IMAGE", loading: null }, hand: { inst: null, mode: "IMAGE", loading: null } };
+async function createDetector(kind) {
+  filesetPromise ??= FilesetResolver.forVisionTasks(new URL("vendor/mediapipe/wasm", location.href).href);
+  const fileset = await filesetPromise;
+  const Cls = kind === "pose" ? PoseLandmarker : HandLandmarker;
+  const file = kind === "pose" ? "pose_landmarker_lite.task" : "hand_landmarker.task";
   const opts = (delegate) => ({
-    baseOptions: { modelAssetPath: new URL("vendor/mediapipe/pose_landmarker_lite.task", location.href).href, delegate },
-    runningMode, numPoses: 1,
+    baseOptions: { modelAssetPath: new URL(`vendor/mediapipe/${file}`, location.href).href, delegate },
+    runningMode: "IMAGE", ...(kind === "pose" ? { numPoses: 1 } : { numHands: 2 }),
   });
-  try { landmarker = await PoseLandmarker.createFromOptions(fileset, opts("GPU")); }
-  catch (e) { console.warn("GPU が使えないため CPU で実行します", e); landmarker = await PoseLandmarker.createFromOptions(fileset, opts("CPU")); }
+  try { return await Cls.createFromOptions(fileset, opts("GPU")); }
+  catch (e) { console.warn("GPU が使えないため CPU で実行します", e); return Cls.createFromOptions(fileset, opts("CPU")); }
 }
-async function setRunningMode(mode) {
-  if (runningMode === mode) return;
-  runningMode = mode;
-  await landmarker.setOptions({ runningMode: mode });
+async function detector(kind, mode) {
+  const d = DET[kind];
+  if (!d.inst) { d.loading ??= createDetector(kind); d.inst = await d.loading; }
+  if (d.mode !== mode) { d.mode = mode; await d.inst.setOptions({ runningMode: mode }); }
+  return d.inst;
 }
 
-/* ---------- 体の位置 → 商品の位置・大きさ・向き ---------- */
+/* ---------- 共通の計算 ---------- */
 const IDX = { right: { s: 12, e: 14, w: 16, p: 18, i: 20 }, left: { s: 11, e: 13, w: 15, p: 17, i: 19 } };
+const FINGER = { ring: [13, 14], middle: [9, 10], index: [5, 6] };    // [付け根, 第2関節]
+const FINGER_NAME = { ring: "薬指", middle: "中指", index: "人差し指" };
 const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: ((a.z ?? 0) + (b.z ?? 0)) / 2 });
 const d2 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const d3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 const lerp = (a, b, t) => a + (b - a) * t;
+const lerpPt = (a, b, t) => ({ x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t) });
+const sideName = () => (state.side === "right" ? "右" : "左");
 
 function hint(text) { $("hint").hidden = !text; $("hint").textContent = text || ""; }
 
-function solve(res) {
+// 画面座標(px)と、実寸の推定座標(m)を取り出す。Three.js 側は x 右・y 上・z 手前
+function accessors(lm, wl) {
+  const P = (i) => ({ x: (state.mirror ? 1 - lm[i].x : lm[i].x) * W, y: lm[i].y * H, v: lm[i].visibility ?? 1 });
+  const Q = (i) => ({ x: wl[i].x, y: wl[i].y, z: wl[i].z });
+  const T = (v) => new THREE.Vector3(state.mirror ? -v.x : v.x, -v.y, -v.z);   // 推定座標のベクトル → Three.js
+  return { P, Q, T };
+}
+const sub = (a, b) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
+const cross = (a, b) => ({ x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x });
+
+/* ---------- 体の位置 → 商品の位置・大きさ・向き ---------- */
+function solvePose(res) {
   const lm = res?.landmarks?.[0], wl = res?.worldLandmarks?.[0];
   if (!lm || !wl) return { error: "人が見つかりません。上半身が映るようにしてください" };
-
-  const P = (i) => ({ x: (state.mirror ? 1 - lm[i].x : lm[i].x) * W, y: lm[i].y * H, v: lm[i].visibility ?? 1 });
-  const Q = (i) => ({ x: state.mirror ? -wl[i].x : wl[i].x, y: wl[i].y, z: wl[i].z });   // 実寸(m)の推定座標
+  const { P, Q } = accessors(lm, wl);
+  const Qm = (i) => { const q = Q(i); return { ...q, x: state.mirror ? -q.x : q.x }; };
 
   // 画面上の何ピクセルが 1m か（胴の長さ、ダメなら肩幅から）
   const ls = P(11), rs = P(12), lh = P(23), rh = P(24);
@@ -236,67 +294,118 @@ function solve(res) {
     : d2(ls, rs) / d3(Q(11), Q(12));
   pxPerM *= state.size;
 
-  // 体の向き（肩のラインから。Three.js 座標は x 右・y 上・z 手前）
-  const r = { x: Q(11).x - Q(12).x, z: -(Q(11).z - Q(12).z) };
+  // 体の向き（肩のラインから）
+  const r = { x: Qm(11).x - Qm(12).x, z: -(Qm(11).z - Qm(12).z) };
   let f = { x: -r.z, z: r.x };
   if (state.mirror) f = { x: -f.x, z: -f.z };
   const yaw = Math.atan2(f.x, f.z);
 
   const k = IDX[state.side];
   const S = P(k.s), E = P(k.e), Wr = P(k.w);
-  const need = { shoulder: [S], arm: [S, E], hand: [E, Wr], wrist: [E, Wr] }[state.mode];
+  const need = { shoulder: [S], arm: [S, E], hand: [E, Wr], palm: [E, Wr], wrist: [E, Wr], neck: [P(0)] }[state.mode];
   if (need.some((pt) => pt.v < 0.5)) {
-    const part = { shoulder: "肩", arm: "ひじ", hand: "手首", wrist: "手首とひじ" }[state.mode];
-    return { error: `${state.side === "right" ? "右" : "左"}の${part}が映るようにしてください` };
+    if (state.mode === "neck") return { error: "顔と両肩が映るようにしてください" };
+    const part = { shoulder: "肩", arm: "ひじ", hand: "手首", palm: "手首", wrist: "手首とひじ" }[state.mode];
+    return { error: `${sideName()}の${part}が映るようにしてください` };
   }
 
-  let a, dir = null;
+  let a, quat = null, occ = null;
+  const grip = () => {
+    const Pi = P(k.p), Ii = P(k.i);
+    return Math.min(Pi.v, Ii.v) > 0.5 ? mid(Pi, Ii) : lerpPt(Wr, { x: 2 * Wr.x - E.x, y: 2 * Wr.y - E.y }, 0.3);
+  };
   if (state.mode === "shoulder") {
     const center = mid(ls, rs), out = { x: S.x - center.x, y: S.y - center.y }, n = Math.hypot(out.x, out.y) || 1;
     a = { x: S.x + out.x / n * 0.03 * pxPerM, y: S.y - 0.04 * pxPerM };          // 肩の上・少し外側
   } else if (state.mode === "arm") {
     a = { x: E.x, y: E.y + 0.01 * pxPerM };                                        // ひじの内側
   } else if (state.mode === "hand") {
-    const Pi = P(k.p), Ii = P(k.i);
-    a = Math.min(Pi.v, Ii.v) > 0.5 ? mid(Pi, Ii) : { x: Wr.x + (Wr.x - E.x) * 0.3, y: Wr.y + (Wr.y - E.y) * 0.3 };
+    a = grip();                                                                    // 手のひら（持ち手を握る位置）
+  } else if (state.mode === "palm") {
+    const g = grip(); a = { x: g.x, y: g.y + 0.02 * pxPerM };                     // 手のひらの中に収まる位置
+  } else if (state.mode === "neck") {
+    const sm = mid(ls, rs), nose = P(0);
+    a = lerpPt(sm, nose, 0.12);                                                    // 首の付け根
   } else { // wrist
-    a = { x: lerp(Wr.x, E.x, 0.08), y: lerp(Wr.y, E.y, 0.08) };
-    const zw = Q(k.w).z, ze = Q(k.e).z;
-    dir = new THREE.Vector3(Wr.x - E.x, -(Wr.y - E.y), -(zw - ze) * pxPerM).normalize();
+    a = lerpPt(Wr, E, 0.08);
+    const dir = new THREE.Vector3(Wr.x - E.x, -(Wr.y - E.y), -(Q(k.w).z - Q(k.e).z) * pxPerM).normalize();
+    quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    const end = lerpPt(Wr, E, -0.15);                                              // 手の側に少し伸ばす
+    occ = { c: mid(end, E), len: d2(end, E), r: 0.02, quat };                      // 手首の太さ（半径 約2cm）
   }
-  return { a, pxPerM, yaw, dir, E, Wr, lm: lm.map((_, i) => P(i)) };
+  if (DEBUG) window.__dbg = { pxPerM, yaw, a, mode: state.mode };
+  return { a, pxPerM, yaw, quat, occ, lm: lm.map((_, i) => P(i)) };
 }
+
+/* ---------- 手の位置 → リングの位置・大きさ・向き ---------- */
+function solveHand(res) {
+  const hands = res?.landmarks || [];
+  if (!hands.length) return { error: "手が見つかりません。手の甲をカメラに向けて近づけてください" };
+  // 検出器にはいつも鏡写しにしていない元の画像を渡しているので、左右の判定はそのまま使える
+  const actual = (i) => (res.handedness?.[i]?.[0]?.categoryName === "Right" ? "right" : "left");
+  let idx = hands.findIndex((_, i) => actual(i) === state.side);
+  if (idx < 0) {
+    if (hands.length === 1) return { error: `${sideName()}手が見つかりません（反対の手が映っています）` };
+    idx = 0;
+  }
+  const { P, Q, T } = accessors(hands[idx], res.worldLandmarks[idx]);
+
+  // 何ピクセルが 1m か（手首〜指の付け根の長さのうち、いちばん縮んで見えていないもので測る。
+  // 指の付け根どうしの間隔は推定が短めに出るので使わない）
+  const segs = [[0, 5], [0, 9], [0, 13], [0, 17]];
+  const pxPerM = Math.max(...segs.map(([i, j]) => d2(P(i), P(j)) / d3(Q(i), Q(j)))) * state.size;
+
+  const [m, pip] = FINGER[state.finger];
+  const a = lerpPt(P(m), P(pip), 0.35);                                // 指の付け根寄り
+
+  const along = T(sub(Q(pip), Q(m))).normalize();                      // 指の向き
+  // 手の甲の向き：右手なら (人差し指の付け根 × 小指の付け根) が手のひら側
+  let palm = cross(sub(Q(5), Q(0)), sub(Q(17), Q(0)));
+  if (actual(idx) === "left") palm = { x: -palm.x, y: -palm.y, z: -palm.z };
+  const back = T(palm).negate();
+  const up = back.sub(along.clone().multiplyScalar(back.dot(along))).normalize();   // 石が手の甲側を向く
+  const x = new THREE.Vector3().crossVectors(up, along);
+  const quat = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, up, along));
+
+  const base = lerpPt(P(m), P(pip), -0.2), tip = lerpPt(P(m), P(pip), 1.1);
+  const occ = { c: mid(base, tip), len: d2(base, tip), r: 0.0075,
+                quat: new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), along) };
+  if (DEBUG) window.__dbg = { ratios: segs.map(([i, j]) => +(d2(P(i), P(j)) / d3(Q(i), Q(j))).toFixed(0)), pxPerM, along: along.toArray(), up: up.toArray(), hand: actual(idx), label: res.handedness?.[idx]?.[0]?.categoryName };
+  return { a, pxPerM, yaw: 0, quat, occ, lm: hands[idx].map((_, i) => P(i)) };
+}
+
+const solve = (kind, res) => (kind === "hand" ? solveHand(res) : solvePose(res));
 
 function apply(sol, smoothing) {
   if (sol.error) { pivot.visible = false; occluder.visible = false; hint(sol.error); return; }
   hint("");
   const t = smoothing ? 0.45 : 1;
-  const s = state.smooth && smoothing ? state.smooth : { x: sol.a.x, y: sol.a.y, px: sol.pxPerM, yaw: sol.yaw };
+  const s = state.smooth && smoothing ? state.smooth
+    : { x: sol.a.x, y: sol.a.y, px: sol.pxPerM, yaw: sol.yaw, q: sol.quat?.clone() };
   s.x = lerp(s.x, sol.a.x, t); s.y = lerp(s.y, sol.a.y, t); s.px = lerp(s.px, sol.pxPerM, t);
   s.yaw = s.yaw + Math.atan2(Math.sin(sol.yaw - s.yaw), Math.cos(sol.yaw - s.yaw)) * t;
+  if (sol.quat) s.q = s.q ? s.q.slerp(sol.quat, t) : sol.quat.clone();
   state.smooth = s;
 
   pivot.visible = true;
   pivot.position.set(s.x - W / 2, H / 2 - s.y, 0);
   pivot.scale.setScalar(s.px);
-  if (state.mode === "wrist") {
-    pivot.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), sol.dir);
-    // 前腕に沿った円柱で、バングルの奥側を隠す
-    const handEnd = { x: sol.Wr.x + (sol.Wr.x - sol.E.x) * 0.15, y: sol.Wr.y + (sol.Wr.y - sol.E.y) * 0.15 };
-    const len = d2(handEnd, sol.E), c = mid(handEnd, sol.E);
-    occluder.visible = true;
-    occluder.position.set(c.x - W / 2, H / 2 - c.y, 0);
-    occluder.quaternion.copy(pivot.quaternion);
-    occluder.scale.set(0.02 * s.px, len, 0.02 * s.px);       // 手首の太さ（半径 約2cm）
-  } else {
-    pivot.rotation.set(0, Math.max(-1.2, Math.min(1.2, s.yaw)), 0);   // バッグは常に重力方向に垂れる
-    occluder.visible = false;
+  if (sol.quat) pivot.quaternion.copy(s.q);
+  else {
+    const lim = state.mode === "neck" ? 0.8 : 1.2;
+    pivot.rotation.set(0, Math.max(-lim, Math.min(lim, s.yaw)), 0);   // バッグは常に重力方向に垂れる
   }
+  if (sol.occ) {
+    occluder.visible = true;
+    occluder.position.set(sol.occ.c.x - W / 2, H / 2 - sol.occ.c.y, 0);
+    occluder.quaternion.copy(sol.occ.quat);
+    occluder.scale.set(sol.occ.r * s.px, sol.occ.len, sol.occ.r * s.px);
+  } else occluder.visible = false;
 }
 
 function drawDebug(sol) {
   if (!DEBUG || !sol?.lm) return;
-  bgCtx.fillStyle = "lime";
+  bgCtx.fillStyle = "lime"; bgCtx.font = "11px sans-serif";
   sol.lm.forEach((p, i) => { if (p.v > 0.5) { bgCtx.fillRect(p.x - 3, p.y - 3, 6, 6); bgCtx.fillText(i, p.x + 4, p.y - 4); } });
   if (sol.a) { bgCtx.fillStyle = "red"; bgCtx.fillRect(sol.a.x - 5, sol.a.y - 5, 10, 10); }
 }
@@ -308,13 +417,22 @@ function drawSource() {
   bgCtx.restore();
 }
 
-function refresh() {   // 設定変更時（写真モードは再計算して描き直す）
-  if (state.source === "photo" && state.last) {
-    drawSource();
-    const sol = solve(state.last);
-    apply(sol, false); drawDebug(sol);
-  }
-  renderer.render(scene, camera);
+let refreshing = Promise.resolve();
+function refresh() {   // 設定変更時（写真モードは必要なら検出し直して描き直す）
+  refreshing = refreshing.then(async () => {
+    if (state.source === "photo") {
+      const kind = kindFor(state.mode);
+      drawSource();
+      if (!state.last[kind]) {
+        hint("検出しています…");
+        state.last[kind] = (await detector(kind, "IMAGE")).detect(bg);
+      }
+      const sol = solve(kind, state.last[kind]);
+      apply(sol, false); drawDebug(sol);
+    }
+    renderer.render(scene, camera);
+  }).catch((e) => { console.error(e); hint("検出に失敗しました"); });
+  return refreshing;
 }
 
 /* ---------- カメラ ---------- */
@@ -334,7 +452,6 @@ async function startCamera() {
   const video = $("video");
   video.srcObject = state.stream;
   await video.play();
-  await setRunningMode("VIDEO");
   state.source = "camera"; state.mirror = state.facing === "user"; state.smooth = null;
   resize(video.videoWidth, video.videoHeight);
   $("startOverlay").hidden = true; $("stageTools").hidden = false; $("flipCam").hidden = false;
@@ -345,6 +462,7 @@ function stopCamera() {
   state.stream?.getTracks().forEach((t) => t.stop());
   state.stream = null;
 }
+let switching = null;
 function loop() {
   if (state.source !== "camera" || !state.stream) return;
   requestAnimationFrame(loop);
@@ -352,8 +470,15 @@ function loop() {
   if (video.currentTime === lastVideoTime || video.readyState < 2) return;
   lastVideoTime = video.currentTime;
   drawSource();
-  const res = landmarker.detectForVideo(video, performance.now());
-  const sol = solve(res);
+  const kind = kindFor(state.mode), d = DET[kind];
+  if (!d.inst || d.mode !== "VIDEO") {          // 検出器の読み込み・切り替え中
+    if (!switching) switching = detector(kind, "VIDEO").finally(() => { switching = null; });
+    hint(kind === "hand" ? "手の検出を準備しています…" : "準備しています…");
+    renderer.render(scene, camera);
+    return;
+  }
+  const res = d.inst.detectForVideo(video, performance.now());
+  const sol = solve(kind, res);
   apply(sol, true); drawDebug(sol);
   renderer.render(scene, camera);
 }
@@ -361,17 +486,14 @@ function loop() {
 /* ---------- 写真 ---------- */
 async function usePhoto(file) {
   if (!file) return;
-  if (!landmarker) { alert("準備中です。少し待ってからもう一度お試しください。"); return; }
   stopCamera();
   const img = await createImageBitmap(file, { imageOrientation: "from-image" });
   const scale = Math.min(1, 1280 / Math.max(img.width, img.height));
-  state.photo = img; state.source = "photo"; state.mirror = false; state.smooth = null;
+  state.photo = img; state.source = "photo"; state.mirror = false; state.smooth = null; state.last = {};
   resize(Math.round(img.width * scale), Math.round(img.height * scale));
-  drawSource();
-  await setRunningMode("IMAGE");
-  state.last = landmarker.detect(bg);
   $("startOverlay").hidden = true; $("stageTools").hidden = false; $("flipCam").hidden = true;
-  refresh();
+  await refresh();
+  window.__photoDone = true;
 }
 
 /* ---------- 撮影 ---------- */
@@ -398,8 +520,18 @@ function renderPanel() {
     <b>${esc(p.name)}（${esc(p.color)}）</b>${yen(p.price)}　W${p.size.w}×H${p.size.h}×D${p.size.d}cm</span>`;
   $("modeSeg").innerHTML = tryonModes(p).map((m) =>
     `<button data-mode="${m}" aria-pressed="${m === state.mode}">${TRYON_LABELS[m]}</button>`).join("");
+  const finger = state.mode === "finger";
+  $("fingerField").hidden = !finger;
+  $("sideField").hidden = state.mode === "neck";
+  $("sideLabel").textContent = finger ? "どちらの手" : "どちら側";
+  document.querySelector('#sideSeg [data-side="right"]').textContent = finger ? "右手" : "右側";
+  document.querySelector('#sideSeg [data-side="left"]').textContent = finger ? "左手" : "左側";
+  $("startText").innerHTML = finger
+    ? "手の甲をカメラに向けて、<br>カメラから30〜50cmまで手を近づけてください。"
+    : "腰から上（できれば全身）が映るように、<br>カメラから1.5〜2mほど離れてください。";
   history.replaceState(null, "", `?id=${p.id}${DEBUG ? "&debug" : ""}`);
 }
+function changed() { state.smooth = null; renderPanel(); loadProduct(state.product); }
 
 $("productSelect").innerHTML = Object.entries(CATEGORIES).map(([k, label]) => {
   const items = SUPPORTED.filter((p) => p.category === k);
@@ -410,18 +542,22 @@ $("productSelect").value = state.product.id;
 $("productSelect").addEventListener("change", (e) => {
   state.product = SUPPORTED.find((p) => p.id === e.target.value);
   state.mode = tryonModes(state.product)[0];
-  renderPanel(); loadProduct(state.product);
+  changed();
 });
 $("modeSeg").addEventListener("click", (e) => {
   const b = e.target.closest("button"); if (!b) return;
-  state.mode = b.dataset.mode; renderPanel(); loadProduct(state.product);
+  state.mode = b.dataset.mode; changed();
 });
-$("sideSeg").addEventListener("click", (e) => {
-  const b = e.target.closest("button"); if (!b) return;
-  state.side = b.dataset.side;
-  document.querySelectorAll("#sideSeg button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
-  refresh();
-});
+function bindSeg(id, key) {
+  $(id).addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    state[key] = b.dataset[key]; state.smooth = null;
+    document.querySelectorAll(`#${id} button`).forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    refresh();
+  });
+}
+bindSeg("sideSeg", "side");
+bindSeg("fingerSeg", "finger");
 $("size").addEventListener("input", (e) => {
   state.size = e.target.value / 100; $("sizeVal").textContent = `${e.target.value}%`; refresh();
 });
@@ -434,7 +570,8 @@ $("shot").addEventListener("click", capture);
 renderPanel();
 resize(640, 480);
 loadProduct(state.product);
-initLandmarker().then(() => {
+// 最初に使う検出器を先に読み込んでおく
+detector(kindFor(state.mode), "IMAGE").then(() => {
   $("startCam").disabled = !navigator.mediaDevices?.getUserMedia;
   $("loadMsg").textContent = navigator.mediaDevices?.getUserMedia ? "" : "このブラウザではカメラを使えません（写真では試せます）";
   window.__ready = true;
