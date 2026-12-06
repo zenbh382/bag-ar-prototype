@@ -1,0 +1,447 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>カメラ試着｜AR試着</title>
+<link rel="stylesheet" href="style.css">
+<script src="products.js"></script>
+<script type="importmap">
+{ "imports": {
+    "three": "./vendor/three/three.module.min.js",
+    "three/addons/": "./vendor/three/addons/"
+} }
+</script>
+<style>
+  main { max-width: 760px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .lead { margin: 0 0 14px; font-size: 14px; color: var(--muted); }
+
+  .stage { position: relative; background: #111; border-radius: 14px; overflow: hidden; aspect-ratio: 4 / 3; }
+  .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .stage video { display: none; }
+  .overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+             gap: 12px; padding: 20px; text-align: center; color: #fff; background: rgba(0,0,0,.55); }
+  .overlay[hidden] { display: none; }
+  .overlay p { margin: 0; font-size: 14px; line-height: 1.7; }
+  .overlay .row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+  .btn { border: 0; border-radius: 999px; padding: 11px 20px; font-size: 15px; font-weight: 700; cursor: pointer;
+         background: var(--accent); color: var(--accent-text); }
+  .btn.sub { background: #fff; color: #1f1d1a; }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .hint { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); max-width: calc(100% - 24px);
+          background: rgba(0,0,0,.7); color: #fff; font-size: 13px; padding: 6px 12px; border-radius: 999px; }
+  .hint[hidden] { display: none; }
+  .stage-tools { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 8px; }
+  .stage-tools[hidden] { display: none; }
+  @media (max-width: 480px) { .round { width: 40px !important; height: 40px !important; font-size: 17px !important; } .stage-tools { right: 8px; bottom: 8px; } }
+  .round { width: 48px; height: 48px; border-radius: 50%; border: 0; font-size: 20px; cursor: pointer;
+           background: rgba(255,255,255,.9); color: #1f1d1a; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
+
+  .panel { margin-top: 14px; display: grid; gap: 14px; }
+  .field { display: grid; gap: 6px; }
+  .field > span { font-size: 13px; color: var(--muted); }
+  select, input[type="range"] { width: 100%; }
+  select { border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 8px; padding: 8px; font-size: 14px; }
+  .seg { display: flex; gap: 8px; flex-wrap: wrap; }
+  .seg button { border: 1px solid var(--line); background: var(--card); color: var(--text);
+                border-radius: 999px; padding: 7px 14px; font-size: 14px; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
+  .item { display: flex; gap: 12px; align-items: center; background: var(--card); border: 1px solid var(--line);
+          border-radius: 12px; padding: 10px; text-decoration: none; }
+  .item img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; }
+  .item b { display: block; }
+  .note-box { font-size: 13px; color: var(--muted); background: var(--card); border: 1px solid var(--line);
+              border-radius: 12px; padding: 12px 14px; }
+  .note-box ul { margin: 6px 0 0; padding-left: 1.2em; }
+</style>
+</head>
+<body>
+<header class="site">
+  <a class="logo" href="./">SAMPLE BRAND SHOP</a>
+  <a class="back" id="backLink" href="./">← 商品ページ</a>
+</header>
+
+<main>
+  <h1>カメラで試着 <span class="badge-ar">ベータ</span></h1>
+  <p class="lead">カメラの映像や写真に、バッグを実際の大きさで重ねて表示します。</p>
+
+  <div class="stage" id="stage">
+    <video id="video" playsinline muted></video>
+    <canvas id="bg"></canvas>
+    <canvas id="gl"></canvas>
+
+    <div class="overlay" id="startOverlay">
+      <p>腰から上（できれば全身）が映るように、<br>カメラから1.5〜2mほど離れてください。</p>
+      <div class="row">
+        <button class="btn" id="startCam" disabled>📷 カメラを起動</button>
+        <label class="btn sub" id="photoLabel">🖼 写真で試す<input type="file" id="photoInput" accept="image/*" hidden></label>
+      </div>
+      <p class="muted" style="color:#ddd" id="loadMsg">準備中…</p>
+      <p style="font-size:12px;color:#ccc">映像や写真はこの端末の中だけで処理され、外部には送信されません。</p>
+    </div>
+
+    <div class="hint" id="hint" hidden></div>
+
+    <div class="stage-tools" id="stageTools" hidden>
+      <button class="round" id="flipCam" title="カメラを切り替え" aria-label="カメラを切り替え">🔄</button>
+      <label class="round" title="写真を選ぶ" aria-label="写真を選ぶ" style="display:grid;place-items:center">🖼<input type="file" id="photoInput2" accept="image/*" hidden></label>
+      <button class="round" id="shot" title="撮影して保存" aria-label="撮影して保存">📸</button>
+    </div>
+  </div>
+
+  <div class="panel">
+    <a class="item" id="itemLink" href="#"></a>
+
+    <label class="field"><span>試着する商品</span><select id="productSelect"></select></label>
+
+    <div class="field"><span>持ち方</span><div class="seg" id="modeSeg"></div></div>
+
+    <div class="field"><span>どちら側</span>
+      <div class="seg" id="sideSeg">
+        <button data-side="right" aria-pressed="true">右側</button>
+        <button data-side="left" aria-pressed="false">左側</button>
+      </div>
+    </div>
+
+    <label class="field"><span>大きさの微調整：<b id="sizeVal">100%</b>（体格の推定がずれているときに）</span>
+      <input type="range" id="size" min="80" max="120" step="1" value="100">
+    </label>
+
+    <div class="note-box">
+      <b>うまく表示されないとき</b>
+      <ul>
+        <li>肩・ひじ・手首がはっきり映るようにしてください（明るい場所だと安定します）</li>
+        <li>大きさは体の大きさから推定しています。ずれるときは「大きさの微調整」で合わせてください</li>
+        <li>体の後ろに回る部分は隠れません（バッグは常に体の手前に表示されます）</li>
+      </ul>
+    </div>
+  </div>
+</main>
+
+<footer class="site">※このサイトはARのデモです。ブランド名・商品・価格はすべて架空のサンプルです。</footer>
+
+<script type="module">
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { FilesetResolver, PoseLandmarker } from "./vendor/mediapipe/vision_bundle.mjs";
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const params = new URLSearchParams(location.search);
+const DEBUG = params.has("debug");
+
+/* ---------- 商品と設定 ---------- */
+const SUPPORTED = PRODUCTS.filter(tryonModes);
+const state = {
+  product: SUPPORTED.find((p) => p.id === params.get("id")) || SUPPORTED[0],
+  mode: null, side: "right", size: 1,
+  source: null,           // "camera" | "photo"
+  mirror: false, facing: "user", stream: null,
+  last: null,             // 最後の検出結果（設定変更時に再計算する）
+  smooth: null,
+};
+state.mode = tryonModes(state.product)[0];
+
+/* ---------- 描画（Three.js） ---------- */
+const bg = $("bg"), bgCtx = bg.getContext("2d");
+const renderer = new THREE.WebGLRenderer({ canvas: $("gl"), alpha: true, antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.NeutralToneMapping;
+const scene = new THREE.Scene();
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+const sun = new THREE.DirectionalLight(0xffffff, 1.2);
+sun.position.set(0.5, 1, 1);
+scene.add(sun);
+const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -100000, 100000);
+
+const pivot = new THREE.Group();           // 商品の基準点（バッグ＝持ち手の頂点、バングル＝中心）
+scene.add(pivot);
+pivot.visible = false;
+
+// 手首の「隠し板」：バングルの奥側を腕で隠す（色は描かず奥行きだけ書く）
+const occluder = new THREE.Mesh(
+  new THREE.CylinderGeometry(1, 1, 1, 32),
+  new THREE.MeshBasicMaterial({ colorWrite: false })
+);
+occluder.renderOrder = -1;
+occluder.visible = false;
+scene.add(occluder);
+
+let W = 640, H = 480;
+function resize(w, h) {
+  W = w; H = h;
+  bg.width = w; bg.height = h;
+  renderer.setSize(w, h, false);
+  camera.left = -w / 2; camera.right = w / 2; camera.top = h / 2; camera.bottom = -h / 2;
+  camera.updateProjectionMatrix();
+  $("stage").style.aspectRatio = `${w} / ${h}`;
+}
+
+const loader = new GLTFLoader();
+let loadToken = 0;
+async function loadProduct(p) {
+  const token = ++loadToken;
+  const gltf = await loader.loadAsync(`models/${p.id}.glb`);
+  if (token !== loadToken) return;
+  pivot.clear();
+  const m = gltf.scene;
+  const box = new THREE.Box3().setFromObject(m), c = box.getCenter(new THREE.Vector3());
+  if (state.mode === "wrist") m.position.set(-c.x, -c.y, -c.z);
+  else m.position.set(-c.x, -box.max.y, -c.z); // 持ち手のいちばん上を基準点に
+  pivot.add(m);
+  refresh();
+}
+
+/* ---------- 姿勢推定（MediaPipe） ---------- */
+let landmarker = null, runningMode = "IMAGE";
+async function initLandmarker() {
+  const fileset = await FilesetResolver.forVisionTasks(new URL("vendor/mediapipe/wasm", location.href).href);
+  const opts = (delegate) => ({
+    baseOptions: { modelAssetPath: new URL("vendor/mediapipe/pose_landmarker_lite.task", location.href).href, delegate },
+    runningMode, numPoses: 1,
+  });
+  try { landmarker = await PoseLandmarker.createFromOptions(fileset, opts("GPU")); }
+  catch (e) { console.warn("GPU が使えないため CPU で実行します", e); landmarker = await PoseLandmarker.createFromOptions(fileset, opts("CPU")); }
+}
+async function setRunningMode(mode) {
+  if (runningMode === mode) return;
+  runningMode = mode;
+  await landmarker.setOptions({ runningMode: mode });
+}
+
+/* ---------- 体の位置 → 商品の位置・大きさ・向き ---------- */
+const IDX = { right: { s: 12, e: 14, w: 16, p: 18, i: 20 }, left: { s: 11, e: 13, w: 15, p: 17, i: 19 } };
+const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: ((a.z ?? 0) + (b.z ?? 0)) / 2 });
+const d2 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const d3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+const lerp = (a, b, t) => a + (b - a) * t;
+
+function hint(text) { $("hint").hidden = !text; $("hint").textContent = text || ""; }
+
+function solve(res) {
+  const lm = res?.landmarks?.[0], wl = res?.worldLandmarks?.[0];
+  if (!lm || !wl) return { error: "人が見つかりません。上半身が映るようにしてください" };
+
+  const P = (i) => ({ x: (state.mirror ? 1 - lm[i].x : lm[i].x) * W, y: lm[i].y * H, v: lm[i].visibility ?? 1 });
+  const Q = (i) => ({ x: state.mirror ? -wl[i].x : wl[i].x, y: wl[i].y, z: wl[i].z });   // 実寸(m)の推定座標
+
+  // 画面上の何ピクセルが 1m か（胴の長さ、ダメなら肩幅から）
+  const ls = P(11), rs = P(12), lh = P(23), rh = P(24);
+  if (Math.min(ls.v, rs.v) < 0.5) return { error: "両肩が映るようにしてください" };
+  let pxPerM = Math.min(lh.v, rh.v) > 0.5
+    ? d2(mid(ls, rs), mid(lh, rh)) / d3(mid(Q(11), Q(12)), mid(Q(23), Q(24)))
+    : d2(ls, rs) / d3(Q(11), Q(12));
+  pxPerM *= state.size;
+
+  // 体の向き（肩のラインから。Three.js 座標は x 右・y 上・z 手前）
+  const r = { x: Q(11).x - Q(12).x, z: -(Q(11).z - Q(12).z) };
+  let f = { x: -r.z, z: r.x };
+  if (state.mirror) f = { x: -f.x, z: -f.z };
+  const yaw = Math.atan2(f.x, f.z);
+
+  const k = IDX[state.side];
+  const S = P(k.s), E = P(k.e), Wr = P(k.w);
+  const need = { shoulder: [S], arm: [S, E], hand: [E, Wr], wrist: [E, Wr] }[state.mode];
+  if (need.some((pt) => pt.v < 0.5)) {
+    const part = { shoulder: "肩", arm: "ひじ", hand: "手首", wrist: "手首とひじ" }[state.mode];
+    return { error: `${state.side === "right" ? "右" : "左"}の${part}が映るようにしてください` };
+  }
+
+  let a, dir = null;
+  if (state.mode === "shoulder") {
+    const center = mid(ls, rs), out = { x: S.x - center.x, y: S.y - center.y }, n = Math.hypot(out.x, out.y) || 1;
+    a = { x: S.x + out.x / n * 0.03 * pxPerM, y: S.y - 0.04 * pxPerM };          // 肩の上・少し外側
+  } else if (state.mode === "arm") {
+    a = { x: E.x, y: E.y + 0.01 * pxPerM };                                        // ひじの内側
+  } else if (state.mode === "hand") {
+    const Pi = P(k.p), Ii = P(k.i);
+    a = Math.min(Pi.v, Ii.v) > 0.5 ? mid(Pi, Ii) : { x: Wr.x + (Wr.x - E.x) * 0.3, y: Wr.y + (Wr.y - E.y) * 0.3 };
+  } else { // wrist
+    a = { x: lerp(Wr.x, E.x, 0.08), y: lerp(Wr.y, E.y, 0.08) };
+    const zw = Q(k.w).z, ze = Q(k.e).z;
+    dir = new THREE.Vector3(Wr.x - E.x, -(Wr.y - E.y), -(zw - ze) * pxPerM).normalize();
+  }
+  return { a, pxPerM, yaw, dir, E, Wr, lm: lm.map((_, i) => P(i)) };
+}
+
+function apply(sol, smoothing) {
+  if (sol.error) { pivot.visible = false; occluder.visible = false; hint(sol.error); return; }
+  hint("");
+  const t = smoothing ? 0.45 : 1;
+  const s = state.smooth && smoothing ? state.smooth : { x: sol.a.x, y: sol.a.y, px: sol.pxPerM, yaw: sol.yaw };
+  s.x = lerp(s.x, sol.a.x, t); s.y = lerp(s.y, sol.a.y, t); s.px = lerp(s.px, sol.pxPerM, t);
+  s.yaw = s.yaw + Math.atan2(Math.sin(sol.yaw - s.yaw), Math.cos(sol.yaw - s.yaw)) * t;
+  state.smooth = s;
+
+  pivot.visible = true;
+  pivot.position.set(s.x - W / 2, H / 2 - s.y, 0);
+  pivot.scale.setScalar(s.px);
+  if (state.mode === "wrist") {
+    pivot.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), sol.dir);
+    // 前腕に沿った円柱で、バングルの奥側を隠す
+    const handEnd = { x: sol.Wr.x + (sol.Wr.x - sol.E.x) * 0.15, y: sol.Wr.y + (sol.Wr.y - sol.E.y) * 0.15 };
+    const len = d2(handEnd, sol.E), c = mid(handEnd, sol.E);
+    occluder.visible = true;
+    occluder.position.set(c.x - W / 2, H / 2 - c.y, 0);
+    occluder.quaternion.copy(pivot.quaternion);
+    occluder.scale.set(0.02 * s.px, len, 0.02 * s.px);       // 手首の太さ（半径 約2cm）
+  } else {
+    pivot.rotation.set(0, Math.max(-1.2, Math.min(1.2, s.yaw)), 0);   // バッグは常に重力方向に垂れる
+    occluder.visible = false;
+  }
+}
+
+function drawDebug(sol) {
+  if (!DEBUG || !sol?.lm) return;
+  bgCtx.fillStyle = "lime";
+  sol.lm.forEach((p, i) => { if (p.v > 0.5) { bgCtx.fillRect(p.x - 3, p.y - 3, 6, 6); bgCtx.fillText(i, p.x + 4, p.y - 4); } });
+  if (sol.a) { bgCtx.fillStyle = "red"; bgCtx.fillRect(sol.a.x - 5, sol.a.y - 5, 10, 10); }
+}
+
+function drawSource() {
+  bgCtx.save();
+  if (state.mirror) { bgCtx.translate(W, 0); bgCtx.scale(-1, 1); }
+  bgCtx.drawImage(state.source === "camera" ? $("video") : state.photo, 0, 0, W, H);
+  bgCtx.restore();
+}
+
+function refresh() {   // 設定変更時（写真モードは再計算して描き直す）
+  if (state.source === "photo" && state.last) {
+    drawSource();
+    const sol = solve(state.last);
+    apply(sol, false); drawDebug(sol);
+  }
+  renderer.render(scene, camera);
+}
+
+/* ---------- カメラ ---------- */
+let lastVideoTime = -1;
+async function startCamera() {
+  stopCamera();
+  hint("カメラを起動しています…");
+  try {
+    state.stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: state.facing, width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false,
+    });
+  } catch (e) {
+    hint("");
+    alert("カメラを使えませんでした。ブラウザの設定でカメラを許可してください。\n（" + e.name + "）");
+    return;
+  }
+  const video = $("video");
+  video.srcObject = state.stream;
+  await video.play();
+  await setRunningMode("VIDEO");
+  state.source = "camera"; state.mirror = state.facing === "user"; state.smooth = null;
+  resize(video.videoWidth, video.videoHeight);
+  $("startOverlay").hidden = true; $("stageTools").hidden = false; $("flipCam").hidden = false;
+  hint("");
+  requestAnimationFrame(loop);
+}
+function stopCamera() {
+  state.stream?.getTracks().forEach((t) => t.stop());
+  state.stream = null;
+}
+function loop() {
+  if (state.source !== "camera" || !state.stream) return;
+  requestAnimationFrame(loop);
+  const video = $("video");
+  if (video.currentTime === lastVideoTime || video.readyState < 2) return;
+  lastVideoTime = video.currentTime;
+  drawSource();
+  const res = landmarker.detectForVideo(video, performance.now());
+  const sol = solve(res);
+  apply(sol, true); drawDebug(sol);
+  renderer.render(scene, camera);
+}
+
+/* ---------- 写真 ---------- */
+async function usePhoto(file) {
+  if (!file) return;
+  if (!landmarker) { alert("準備中です。少し待ってからもう一度お試しください。"); return; }
+  stopCamera();
+  const img = await createImageBitmap(file, { imageOrientation: "from-image" });
+  const scale = Math.min(1, 1280 / Math.max(img.width, img.height));
+  state.photo = img; state.source = "photo"; state.mirror = false; state.smooth = null;
+  resize(Math.round(img.width * scale), Math.round(img.height * scale));
+  drawSource();
+  await setRunningMode("IMAGE");
+  state.last = landmarker.detect(bg);
+  $("startOverlay").hidden = true; $("stageTools").hidden = false; $("flipCam").hidden = true;
+  refresh();
+}
+
+/* ---------- 撮影 ---------- */
+function capture() {
+  const out = document.createElement("canvas");
+  out.width = W; out.height = H;
+  const ctx = out.getContext("2d");
+  ctx.drawImage(bg, 0, 0); ctx.drawImage($("gl"), 0, 0);
+  out.toBlob((blob) => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `tryon-${state.product.id}.png`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }, "image/png");
+}
+
+/* ---------- 画面の操作 ---------- */
+function renderPanel() {
+  const p = state.product;
+  $("itemLink").href = `product.html?id=${p.id}`;
+  $("backLink").href = `product.html?id=${p.id}`;
+  $("itemLink").innerHTML = `<img src="thumbs/${p.id}.png" alt=""><span><span class="muted">${esc(p.brand)}</span>
+    <b>${esc(p.name)}（${esc(p.color)}）</b>${yen(p.price)}　W${p.size.w}×H${p.size.h}×D${p.size.d}cm</span>`;
+  $("modeSeg").innerHTML = tryonModes(p).map((m) =>
+    `<button data-mode="${m}" aria-pressed="${m === state.mode}">${TRYON_LABELS[m]}</button>`).join("");
+  history.replaceState(null, "", `?id=${p.id}${DEBUG ? "&debug" : ""}`);
+}
+
+$("productSelect").innerHTML = Object.entries(CATEGORIES).map(([k, label]) => {
+  const items = SUPPORTED.filter((p) => p.category === k);
+  return items.length ? `<optgroup label="${label}">${items.map((p) =>
+    `<option value="${p.id}">${esc(p.name)}（${esc(p.color)}）</option>`).join("")}</optgroup>` : "";
+}).join("");
+$("productSelect").value = state.product.id;
+$("productSelect").addEventListener("change", (e) => {
+  state.product = SUPPORTED.find((p) => p.id === e.target.value);
+  state.mode = tryonModes(state.product)[0];
+  renderPanel(); loadProduct(state.product);
+});
+$("modeSeg").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  state.mode = b.dataset.mode; renderPanel(); loadProduct(state.product);
+});
+$("sideSeg").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  state.side = b.dataset.side;
+  document.querySelectorAll("#sideSeg button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  refresh();
+});
+$("size").addEventListener("input", (e) => {
+  state.size = e.target.value / 100; $("sizeVal").textContent = `${e.target.value}%`; refresh();
+});
+$("startCam").addEventListener("click", startCamera);
+$("flipCam").addEventListener("click", () => { state.facing = state.facing === "user" ? "environment" : "user"; startCamera(); });
+$("photoInput").addEventListener("change", (e) => usePhoto(e.target.files[0]));
+$("photoInput2").addEventListener("change", (e) => usePhoto(e.target.files[0]));
+$("shot").addEventListener("click", capture);
+
+renderPanel();
+resize(640, 480);
+loadProduct(state.product);
+initLandmarker().then(() => {
+  $("startCam").disabled = !navigator.mediaDevices?.getUserMedia;
+  $("loadMsg").textContent = navigator.mediaDevices?.getUserMedia ? "" : "このブラウザではカメラを使えません（写真では試せます）";
+  window.__ready = true;
+}).catch((e) => {
+  console.error(e);
+  $("loadMsg").textContent = "読み込みに失敗しました。ページを再読み込みしてください。";
+});
+</script>
+</body>
+</html>

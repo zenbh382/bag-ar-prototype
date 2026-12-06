@@ -161,4 +161,17 @@ const PRODUCTS = [
   },
 ];
 
+/* カメラ試着（tryon.html）の対応。カテゴリ（または group）ごとに選べる持ち方。先頭が初期値。
+   shoulder: 肩にかける / arm: 腕にかける / hand: 手に持つ / wrist: 手首に着ける */
+const TRYON_MODES = {
+  hand: ["arm", "hand"],
+  mini: ["hand", "arm"],
+  boston: ["hand"],
+  tote: ["shoulder", "hand"],
+  shoulder: ["shoulder"],
+  bangle: ["wrist"], // group 指定（アクセサリーはバングルのみ対応）
+};
+const TRYON_LABELS = { shoulder: "肩にかける", arm: "腕にかける", hand: "手に持つ", wrist: "手首に着ける" };
+const tryonModes = (p) => TRYON_MODES[p.group] || TRYON_MODES[p.category] || null;
+
 const yen = (n) => `¥${n.toLocaleString()}`;
