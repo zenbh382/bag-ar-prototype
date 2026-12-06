@@ -1,0 +1,16 @@
+{
+  "name": "SAMPLE BRAND SHOP AR試着",
+  "short_name": "AR試着",
+  "description": "中古ブランドバッグ・財布・アクセサリーを実物大ARとカメラで試着",
+  "lang": "ja",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#1c1a18",
+  "theme_color": "#1c1a18",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

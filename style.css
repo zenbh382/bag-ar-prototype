@@ -23,3 +23,10 @@ header.site .back { margin-left: auto; font-size: 14px; color: var(--muted); tex
             background: var(--accent); color: var(--accent-text); }
 footer.site { max-width: 1040px; margin: 32px auto 0; padding: 16px; border-top: 1px solid var(--line);
               color: var(--muted); font-size: 12px; }
+
+/* アプリとして追加（pwa.js が必要なときだけ表示） */
+header.site .install { margin-left: auto; border: 1px solid var(--line); background: var(--card); color: var(--text);
+                       border-radius: 999px; padding: 5px 11px; font-size: 12px; cursor: pointer; white-space: nowrap; }
+header.site .install + .back { margin-left: 0; }
+header.site .back { white-space: nowrap; }
+@media (max-width: 420px) { header.site { gap: 10px; } header.site a.logo { font-size: 14px; } }
